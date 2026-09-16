@@ -21,15 +21,15 @@ their repository-specific checklists.
 ## Skills
 
 - **[documentation-guidelines](skills/documentation-guidelines/SKILL.md)**:
-  Plan, write, and review project documentation (README, docs pages, CLI
-  reference, troubleshooting, validation records) with the SkillCrate
-  documentation guidelines. Use whenever a task adds or changes
-  user-visible behavior or any Markdown documentation.
+  Plan, write, and review project documentation (README, docs, guides,
+  references, troubleshooting, validation records). Use whenever a task
+  adds or changes user-visible behavior or documentation.
 
-`SKILL.md` is the workflow for applying the policy; the complete policy with
-the reasons behind each rule is `references/documentation-guidelines.md`.
-Each project keeps its own checklist of repository facts (navigation file,
-canonical pages, changelog rules, verification commands) under `docs/`.
+`SKILL.md` provides the workflow and links to relevant sections of
+`references/documentation-guidelines.md` to read at each step; the reference
+is the complete policy with the conditions, examples, and reasons. A project can
+keep its own checklist of repository facts (navigation file, page ownership,
+changelog rules, verification commands); the skill follows it when present.
 
 ## Use a skill from a crate
 
