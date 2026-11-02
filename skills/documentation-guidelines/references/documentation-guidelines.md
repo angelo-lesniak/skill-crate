@@ -27,7 +27,8 @@ Every documentation task follows six rules:
 4. Explain how to recognize success when the result is not clear.
 5. Maintain each changing fact in one main source. If a fact comes from
    several sources, define how it is produced.
-6. Stop when the reader has enough information to decide and act safely.
+6. Add information only when it helps the reader decide, act, verify, or
+   recover, and stop when the reader can do so safely.
 
 ## Name the reader
 
@@ -164,9 +165,11 @@ names the topic. It holds the complete commands, options, behavior, and
 policy. If no title names the topic, the owner is the page that already
 covers it most completely; a section heading is not a title.
 
-A project's documentation checklist can name the owner for each kind of
-fact, for example command-line flags, settings and defaults, file locations,
-the permission model, and supported platforms.
+A project's documentation checklist, normally a section of its
+`CONTRIBUTING.md`, names the owner for each kind of fact, for example
+command-line flags, settings and defaults, file locations, the permission
+model, and supported platforms, and the project's navigation file, changelog
+rule, and verification commands.
 
 A page that is not the owner may include, about that topic:
 
@@ -190,7 +193,7 @@ When the same sentence, table, or block appears on several pages:
 
 - choose the owner;
 - reduce the other copies to the items above;
-- record the owner in the documentation checklist when the project keeps one.
+- record the owner in the project's documentation checklist.
 
 When two pages each say "see the other for details", neither is the owner;
 choose one.
@@ -531,6 +534,38 @@ word list maps each concept to a preferred term, a definition, an
 allowed short form, and terms to avoid; an exact command, path, API name,
 interface label, error, or quotation can still use an avoided term.
 
+### Write a page in another language
+
+Every rule in this guide applies to a page in another language, in that
+language. A project that documents in several languages names the language
+of each area in its documentation checklist; write each page in one
+language. In addition:
+
+- Write natural sentences in that language. Do not copy English sentence
+  structure, idioms, or compound words literally.
+- Keep quotations and the exact forms listed in "Vocabulary and
+  terminology" in their original language.
+- Use the technical terms the intended readers use, including established
+  loanwords. Do not translate a term because the rest of the page is in
+  that language. Before translating one, use the project, the readers'
+  tools and user interfaces, and the team's normal communication as
+  evidence of actual usage; a single occurrence is not evidence unless it
+  is an exact name.
+- Keep the English term when the intended readers use it consistently or
+  when a translation would make the text less familiar or precise. Define
+  the retained term once when readers might not know it.
+- Prefer one page in one language over parallel translations. A translation
+  is a copy of its source page: apply the copy rules in "Keep documentation
+  correct" and mark which language version is authoritative.
+- When reviewing such a page, inspect headings, prose, tables, and diagram
+  labels for copied English syntax, word-for-word translations, invented
+  compounds, and unnecessary mixed-language compounds.
+
+| Avoid | Prefer |
+| --- | --- |
+| "Repository-Karte", a word-for-word rendering of "repository map" | "Projektstruktur", the term German-speaking readers use |
+| "Kurzpfad", when the team consistently calls the route "Fast Path" | "Fast Path", explained on first use, for example "Fast Path – der direkte Deployment-Weg" |
+
 ## Keep documentation correct
 
 For a normal release, update the documentation before readers can use the new
@@ -542,15 +577,24 @@ such as release-please generates the changelog from commits, the commit
 message in the required format is the only record; do not edit the generated
 file.
 
-A changing fact can use code, configuration, a schema, structured metadata, a
-generated view, a dashboard, or hand-written text as its main source. A defined
-and tested method can also produce a fact from several sources, for example a
-support table generated from the CI test matrix.
+For what the software does, the main source is the code or what it
+generates, for example the usage text for commands and flags or the
+settings template for settings and defaults. A page links to that source,
+or is generated from it, and copies it only when an automated check keeps
+the copy true; otherwise a reader who finds the two differ cannot tell
+which one is right.
 
-Hand-written text explains decisions, meaning, and project-specific
-consequences; generate exact facts or link to their main source when
-practical. If safety or offline work requires a copy, name the main source.
-Automate synchronization or assign someone to keep the copy current.
+A schema, structured metadata, a dashboard, or hand-written text can be the
+main source of a fact the code does not define, and a defined and tested
+method can produce a fact from several sources, for example a support table
+generated from the CI test matrix. Hand-written text explains decisions,
+meaning, and project-specific consequences.
+
+A page describes the behavior the reader can use now. It does not say what
+the software did before, when a fact changed, or how a section used to read:
+a reader of the current version cannot act on the difference, and the
+sentence goes stale with the next change. The changelog holds a change when
+the project keeps one; version control holds the rest.
 
 Automate a check when it reliably finds a real problem:
 
