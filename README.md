@@ -21,6 +21,32 @@ cp -r skill-crate/skills/documentation-guidelines ~/.claude/skills/
   plan, write, and review project documentation. `SKILL.md` is the
   workflow and links to the policy in `references/`; a project's own
   facts, such as which page owns which topic, go in its `CONTRIBUTING.md`.
+- **[game-design](skills/game-design/SKILL.md)**: design or build a game
+  whose mechanics carry its story: a process from brief to polish with
+  keep-or-kill decisions, a play loop that looks at the running game,
+  and the checks every game passes. `references/` holds game feel,
+  story, levels and puzzles, systems, builders, calm games, survival,
+  strategy, platformers, arcade, tower defense, and idle games. The
+  evidence behind it is in
+  [research/game-design](research/game-design/README.md).
+- **[ux-design](skills/ux-design/SKILL.md)**: design, build, or review a
+  user interface: a process from tasks to checks scaled to the change,
+  a design system of tokens, themes, and contrast, and the browser
+  checks an agent runs. `references/` holds hierarchy and layout,
+  typography, colour and dark mode, data display, flows and forms,
+  interaction, and the defaults behind the generic AI look. The
+  evidence behind it is in
+  [research/ux-design](research/ux-design/README.md).
+- **[orchestrating](skills/orchestrating/SKILL.md)**: run a project that
+  outgrows one context by delegating tasks to subagents, with the
+  project's state in plain files under `work/`. `references/` holds the
+  file formats, one contract per role, the mapping onto pi and Claude
+  Code subagents, and two ways to settle open questions (creative
+  direction, which uses game-design and ux-design when installed, and
+  technical choices); `scripts/work.mjs` (Node.js 18 or
+  newer) reads and writes the files. Its tests run with
+  `node --test tests/*.test.mjs`. The evidence behind it is in
+  [research/orchestrating](research/orchestrating/README.md).
 
 ## Skills directories
 
