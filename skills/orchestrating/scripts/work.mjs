@@ -13,8 +13,10 @@
 //   node work.mjs ready [--json]
 //   node work.mjs status [--json]
 //   node work.mjs check [--json]
-//   node work.mjs new <area> <slug> --title "<title>" [--deps T-001,T-002] [--verify "<command>"] [--json]
+//   node work.mjs new <area> <slug> --title "<title>" [--deps T-001,T-002] [--verify "<command>"] [--model <role|provider/id>] [--json]
 //   node work.mjs set <T-id> <status> [--note "<text>"] [--json]
+//   node work.mjs brief <T-id> <worker|reviewer> [--json]
+//   node work.mjs brief <M-id> reviewer [--json]
 //   node work.mjs decide "<title>" --why "<text>" --rejected "<text>" --owner "<text>" --cost "<text>" [--area <area>] [--ruling] [--json]
 //   node work.mjs note <T-id> "<text>" [--json]
 //   node work.mjs block "<question>" [--blocks T-001,T-002] --recommended "<text>" --default "<text>" [--json]
@@ -37,6 +39,7 @@ const LIMITS = { 'PROJECT.md': 150, 'STATE.md': 60 };
 const SCOPE_LIMIT = 80;
 const ARCHITECTURE_SECTION_LIMIT = 80;
 const TASK_ID = /^T-\d{3,}$/;
+const MILESTONE_ID = /^M\d+$/;
 const TASK_FILE = /^(T-\d{3,})-([a-z0-9]+(?:-[a-z0-9]+)*)\.md$/;
 const SLUG = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 // What `init` leaves for the interview to fill; `check` reports each one
@@ -46,6 +49,11 @@ const SLUG = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const PLACEHOLDER = /(?<![\w\])])\[\s*fill\s*(?::[^\]]*\]?|\]|$)/i;
 const ARCHITECTURE = 'docs/architecture.md';
 const AWAITS_APPROVAL = /awaits the human's approval/;
+// PROJECT.md's `<role>-model` keys; `review-model` stands for
+// `milestone-model`. A value is `provider/id`, optionally `:<thinking level>`.
+const ROLES = ['worker', 'reviewer', 'scout', 'orchestrator', 'milestone'];
+const THINKING = ['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'];
+const MODEL = /^[A-Za-z0-9][\w.-]*\/\S+$/;
 
 // The synopsis of each command; its --options are the ones it accepts.
 const USAGE = {
@@ -53,15 +61,16 @@ const USAGE = {
   ready: 'ready [--json]',
   status: 'status [--json]',
   check: 'check [--json]',
-  new: 'new <area> <slug> --title "<title>" [--deps T-001,T-002] [--verify "<command>"] [--json]',
+  new: 'new <area> <slug> --title "<title>" [--deps T-001,T-002] [--verify "<command>"] [--model <role|provider/id>] [--json]',
   set: 'set <T-id> <status> [--note "<text>"] [--json]',
+  brief: 'brief <T-id> <worker|reviewer> | brief <M-id> reviewer [--json]',
   decide: 'decide "<title>" --why "<text>" --rejected "<text>" --owner "<text>" --cost "<text>" [--area <area>] [--ruling] [--json]',
   note: 'note <T-id> "<text>" [--json]',
   block: 'block "<question>" [--blocks T-001,T-002] --recommended "<text>" --default "<text>" [--json]',
   answer: 'answer <B-id> "<answer>" [--defaulted] [--json]',
   show: 'show <T-id|D-id|B-id> [--json]',
 };
-const ARITY = { init: 0, ready: 0, status: 0, check: 0, new: 2, set: 2, note: 2, decide: 1, block: 1, answer: 2, show: 1 };
+const ARITY = { init: 0, ready: 0, status: 0, check: 0, new: 2, set: 2, brief: 2, note: 2, decide: 1, block: 1, answer: 2, show: 1 };
 const FLAGS = new Set(['json', 'ruling', 'defaulted', 'autopilot', 'memory']);
 
 class UsageError extends Error {}
@@ -152,6 +161,37 @@ function parseDeps(value) {
   for (const dep of deps) if (!TASK_ID.test(dep)) throw new Error(`dep is not a task id: ${dep}`);
   return deps;
 }
+
+// `provider/id` without its thinking suffix, or undefined when `value` is
+// not one.
+function modelRef(value) {
+  const colon = value.lastIndexOf(':');
+  const ref = colon > 0 && THINKING.includes(value.slice(colon + 1)) ? value.slice(0, colon) : value;
+  return MODEL.test(ref) ? ref : undefined;
+}
+
+// Role -> value from PROJECT.md's frontmatter.
+function projectModels(data) {
+  const models = {};
+  for (const role of ROLES) {
+    const value = data[`${role}-model`] ?? (role === 'milestone' ? data['review-model'] : undefined);
+    if (value) models[role] = value;
+  }
+  return models;
+}
+
+// A task's `model` is a role PROJECT.md names a model for, or one of its
+// models with any thinking suffix; the problem otherwise.
+function taskModelProblem(value, models) {
+  if (ROLES.includes(value)) return value in models ? '' : `model ${value}: PROJECT.md has no ${value}-model`;
+  const ref = modelRef(value);
+  if (ref && Object.values(models).some((model) => modelRef(model) === ref)) return '';
+  const named = Object.keys(models);
+  return `model ${value || '(empty)'} is none of PROJECT.md's models; use a role with one${named.length ? ` (${named.join(', ')})` : ''} or its value`;
+}
+
+// The value a task's `model` stands for: a role's model, or itself.
+const taskModel = (value, models) => (ROLES.includes(value) ? models[value] : value);
 
 const entryId = (line, prefix) => new RegExp(`^## (${prefix}-\\d{3,})(?::|\\s|$)`).exec(line)?.[1];
 
@@ -282,7 +322,12 @@ function loadTree(dir) {
     }
   }
 
-  checkProject(dir, report);
+  const models = checkProject(dir, report);
+  for (const task of tasks) {
+    if (!('model' in task)) continue;
+    const problem = taskModelProblem(task.model, models);
+    if (problem) report(task.file, problem);
+  }
   if (isFile(path.join(dir, 'STATE.md'))) {
     const text = read(path.join(dir, 'STATE.md'));
     if (lineCount(text) > LIMITS['STATE.md']) report('STATE.md', `longer than ${LIMITS['STATE.md']} lines`);
@@ -302,7 +347,7 @@ function loadTree(dir) {
   checkEntries(dir, decisionFiles(dir), 'D', report);
 
   tasks.sort((a, b) => idNumber(a.id) - idNumber(b.id) || a.file.localeCompare(b.file));
-  return { tasks, byId, blockers, problems };
+  return { tasks, byId, blockers, problems, models };
 }
 
 function firstLine(text) {
@@ -335,9 +380,10 @@ function findCycles(tasks, byId) {
   return cycles;
 }
 
+// PROJECT.md's problems; returns its models (none when it cannot be read).
 function checkProject(dir, report) {
   const file = path.join(dir, 'PROJECT.md');
-  if (!isFile(file)) { report('PROJECT.md', 'missing'); return; }
+  if (!isFile(file)) { report('PROJECT.md', 'missing'); return {}; }
   const text = read(file);
   if (lineCount(text) > LIMITS['PROJECT.md']) report('PROJECT.md', `longer than ${LIMITS['PROJECT.md']} lines`);
   reportPlaceholders('PROJECT.md', text, report);
@@ -346,7 +392,7 @@ function checkProject(dir, report) {
     data = parseFrontmatter(text);
   } catch (err) {
     report('PROJECT.md', err.message);
-    return;
+    return {};
   }
   if ('autopilot' in data && !['true', 'false'].includes(data.autopilot)) {
     report('PROJECT.md', `autopilot is not true or false: ${data.autopilot}`);
@@ -374,6 +420,15 @@ function checkProject(dir, report) {
     report('PROJECT.md', '"Milestones:" line is missing or has no "1. " line after it');
   }
   if (data.architecture) checkArchitecture(dir, data.architecture, report);
+  if ('review-model' in data && 'milestone-model' in data) {
+    report('PROJECT.md', 'review-model and milestone-model are one key; keep milestone-model');
+  }
+  for (const key of [...ROLES.map((role) => `${role}-model`), 'review-model'].filter((k) => k in data)) {
+    if (!modelRef(data[key])) {
+      report('PROJECT.md', `${key} is not provider/id[:${THINKING.join('|')}]: ${data[key] || '(empty)'}`);
+    }
+  }
+  return projectModels(data);
 }
 
 // Parses without running (`-n`): agents run verify through bash, so prose
@@ -437,10 +492,12 @@ function readyTasks({ tasks, byId }) {
     t.deps.every((dep) => byId.get(dep)?.status === 'done' && byId.get(dep).valid));
 }
 
+// With the model a task names, as the value it stands for.
 function cmdReady(tree, opts) {
-  const ready = readyTasks(tree);
-  if (opts.json) return print(ready.map(({ id, area, title, file }) => ({ id, area, title, file })));
-  for (const t of ready) console.log(`${t.id}  ${t.area}  ${t.title}`);
+  const ready = readyTasks(tree).map(({ id, area, title, file, model }) =>
+    ({ id, area, title, file, ...(model ? { model: taskModel(model, tree.models) ?? model } : {}) }));
+  if (opts.json) return print(ready);
+  for (const t of ready) console.log(`${t.id}  ${t.area}  ${t.title}${t.model ? `  model ${t.model}` : ''}`);
 }
 
 function cmdStatus(tree, opts) {
@@ -486,7 +543,8 @@ function skeleton(areas, opts) {
     'PROJECT.md': [
       '---', ...keys,
       'verify: [fill: one command that proves the whole project works]',
-      '# review-model: <provider/model> adds a second milestone review',
+      '# Models per role from the harness\'s model list; a role without one keeps its default:',
+      ...ROLES.map((role) => `# ${role}-model: <provider/id[:thinking]>`),
       '---', '',
       '# [fill: project name]', '',
       'Goal: [fill: what exists when done, for whom; ≤5 lines]',
@@ -559,6 +617,17 @@ function cmdInit(dir, opts) {
   for (const shown of written) console.log(shown);
 }
 
+// The models of PROJECT.md, none without the file.
+function readProjectModels(dir) {
+  const file = path.join(dir, 'PROJECT.md');
+  if (!isFile(file)) return {};
+  try {
+    return projectModels(parseFrontmatter(read(file)));
+  } catch (err) {
+    throw new Refusal(`PROJECT.md: ${err.message}`);
+  }
+}
+
 // Task ids come from file names, which `check` keeps equal to the frontmatter.
 function knownTaskIds(dir) {
   return new Set(listDir(path.join(dir, 'tasks')).map((n) => TASK_FILE.exec(n)?.[1]).filter(Boolean));
@@ -572,6 +641,11 @@ function cmdNew(dir, opts) {
   const verify = (opts.verify ?? '').trim();
   if (/[\r\n]/.test(verify)) throw new UsageError('--verify must be one line');
   const deps = opts.deps ? opts.deps.split(',').map((d) => d.trim()).filter(Boolean) : [];
+  const model = opts.model === undefined ? undefined : oneLine(opts.model, '--model');
+  if (model !== undefined) {
+    const problem = taskModelProblem(model, readProjectModels(dir));
+    if (problem) throw new UsageError(problem);
+  }
 
   const tasksDir = path.join(dir, 'tasks');
   const known = knownTaskIds(dir);
@@ -583,7 +657,7 @@ function cmdNew(dir, opts) {
   const rel = `tasks/${id}-${slug}.md`;
   const body = [
     '---', `id: ${id}`, `title: ${title}`, 'status: todo', `area: ${area}`,
-    `deps: [${deps.join(', ')}]`, `verify: ${verify}`.trimEnd(), '---', '',
+    `deps: [${deps.join(', ')}]`, ...(model ? [`model: ${model}`] : []), `verify: ${verify}`.trimEnd(), '---', '',
     '## Goal', '', '## Acceptance', '- [ ] ', '', '## Out of scope', '',
     '## Pointers', '', '## Notes', '', '## Summary', '',
   ].join('\n');
@@ -626,14 +700,15 @@ function moveTask(dir, task, to, note) {
   if (!allowed.includes(to)) throw new Refusal(`${id}: cannot move ${from} -> ${to}; allowed: ${allowed.join(', ')}`);
   if (['blocked', 'dropped'].includes(to) && !note) throw new Refusal(`${id}: ${to} needs --note with the reason`);
   if (DISPATCHED.includes(to) && !hasAcceptance(raw)) throw new Refusal(`${id}: ## Acceptance lists no criterion`);
-  if (to === 'review' && !isFile(path.join(dir, 'reports', `${id}.md`))) {
-    throw new Refusal(`${id}: review needs reports/${id}.md`);
-  }
+  // The paths as the caller reaches them, so an agent that wrote a file
+  // elsewhere sees where it belongs.
+  const report = path.join(dir, 'reports', `${id}.md`);
+  if (to === 'review' && !isFile(report)) throw new Refusal(`${id}: review needs ${report}; there is none`);
   if (to === 'done') {
     const review = path.join(dir, 'reports', `${id}.review.md`);
-    if (!isFile(review) || firstLine(read(review)) !== 'pass') {
-      throw new Refusal(`${id}: done needs reports/${id}.review.md starting with pass`);
-    }
+    if (!isFile(review)) throw new Refusal(`${id}: done needs ${review} starting with pass; there is none`);
+    const line = firstLine(read(review));
+    if (line !== 'pass') throw new Refusal(`${id}: done needs ${review} starting with pass; it starts with "${line}"`);
   }
 
   return editTask(raw, to, note);
@@ -678,8 +753,16 @@ function cmdSet(dir, opts) {
   const [, id, to] = opts._;
   const task = findTask(dir, id);
   const note = opts.note === undefined ? undefined : oneLine(opts.note, '--note');
-  writeAtomic(task.file, moveTask(dir, task, to, note));
   const from = task.data.status;
+  // A move another agent already made (the worker's `set review`, then the
+  // orchestrator's) succeeds without a change; a note still lands.
+  if (to === from && STATUSES.includes(to)) {
+    if (note) writeAtomic(task.file, editTask(task.raw, undefined, note));
+    if (opts.json) return print({ id, from, to, file: task.rel });
+    console.log(`${id}: already ${to}`);
+    return;
+  }
+  writeAtomic(task.file, moveTask(dir, task, to, note));
   // A `pass` belongs to the change it reviewed: a task that goes back for
   // more work loses it, so it cannot carry the task to done again. A `fail`
   // stays, because the next worker reads it to fix the findings.
@@ -689,6 +772,58 @@ function cmdSet(dir, opts) {
   if (opts.json) return print({ id, from, to, file: task.rel });
   console.log(`${id}: ${from} -> ${to}`);
 }
+
+// The lines a worker or reviewer brief starts with: the contract, the task
+// file, this script, and the file the role writes, as `set` expects them.
+// A milestone review's brief has the milestone and verify of PROJECT.md
+// instead of the task and script.
+function cmdBrief(dir, opts) {
+  const [, id, role] = opts._;
+  if (!['worker', 'reviewer'].includes(role)) throw new UsageError(`role is not worker or reviewer: ${role}`);
+  const script = path.resolve(process.argv[1]);
+  const contract = path.join(path.dirname(path.dirname(script)), 'references', 'roles', `${role}.md`);
+  if (MILESTONE_ID.test(id ?? '')) return milestoneBrief(dir, id, role, contract, opts);
+  const task = path.join(dir, findTask(dir, id).rel);
+  const report = path.join(dir, 'reports', role === 'worker' ? `${id}.md` : `${id}.review.md`);
+  const text = [
+    `Role: ${role}; follow ${contract}`,
+    `Task: ${task} (read it first; it is your requirements)`,
+    `Work: node ${shellWord(script)}`,
+    role === 'worker' ? `Report: ${report}` : `Verdict: ${report} (first line pass or fail: <reason>)`,
+  ].join('\n') + '\n';
+  if (opts.json) return print({ id, role, task, report, text });
+  process.stdout.write(text);
+}
+
+function milestoneBrief(dir, id, role, contract, opts) {
+  if (role !== 'reviewer') throw new UsageError(`a milestone brief is a reviewer's: ${id} ${role}`);
+  const file = path.join(dir, 'PROJECT.md');
+  if (!isFile(file)) throw new Refusal(`${id}: there is no ${file}`);
+  const text = read(file);
+  let data;
+  try {
+    data = parseFrontmatter(text);
+  } catch (err) {
+    throw new Refusal(`PROJECT.md: ${err.message}`);
+  }
+  const lines = text.split(/\r?\n/);
+  const start = lines.findIndex((line) => line.trimEnd() === 'Milestones:');
+  const entry = new RegExp(`^\\s*\\d+\\.\\s+(${id}\\b.*?)\\s*$`);
+  const milestone = start < 0 ? undefined : lines.slice(start + 1).map((line) => entry.exec(line)?.[1]).find(Boolean);
+  if (!milestone) throw new Refusal(`${id}: PROJECT.md lists no ${id} under "Milestones:"`);
+  if (!data.verify) throw new Refusal(`${id}: PROJECT.md has no verify`);
+  const report = path.join(dir, 'reports', `${id}.review.md`);
+  const brief = [
+    `Role: ${role}; follow ${contract}`,
+    `Milestone: ${milestone}`,
+    `Verify: ${data.verify}`,
+    `Verdict: ${report} (first line pass or fail: <reason>)`,
+  ].join('\n') + '\n';
+  if (opts.json) return print({ id, role, milestone, verify: data.verify, report, text: brief });
+  process.stdout.write(brief);
+}
+
+const shellWord = (word) => (/^[\w@%+=:,./-]+$/.test(word) ? word : `'${word.replace(/'/g, "'\\''")}'`);
 
 function cmdNote(dir, opts) {
   const task = findTask(dir, opts._[1]);
@@ -833,7 +968,7 @@ function main(argv) {
   if (command === 'ready') return cmdReady(loadTree(dir), opts);
   if (command === 'status') return cmdStatus(loadTree(dir), opts);
   if (command === 'check') return cmdCheck(loadTree(dir), opts);
-  return { new: cmdNew, set: cmdSet, note: cmdNote, decide: cmdDecide, block: cmdBlock, answer: cmdAnswer, show: cmdShow }[command](dir, opts);
+  return { new: cmdNew, set: cmdSet, brief: cmdBrief, note: cmdNote, decide: cmdDecide, block: cmdBlock, answer: cmdAnswer, show: cmdShow }[command](dir, opts);
 }
 
 try {

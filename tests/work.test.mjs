@@ -302,6 +302,65 @@ test('ready --json', () => {
   ]);
 });
 
+test('ready shows the model a task names, a role as its value', () => {
+  const dir = makeTree({
+    ...cleanFiles(),
+    'PROJECT.md': project('reviewer-model: anthropic/claude-opus-4-8\n'),
+    'tasks/T-002-ball.md': task('T-002', { title: 'Ball', deps: ['T-001'] }).replace('verify:', 'model: reviewer\nverify:'),
+    'tasks/T-005-x.md': task('T-005', { title: 'X' }).replace('verify:', 'model: anthropic/claude-opus-4-8:low\nverify:'),
+  });
+  assert.equal(run(dir, 'ready').out,
+    'T-002  core  Ball  model anthropic/claude-opus-4-8\nT-005  core  X  model anthropic/claude-opus-4-8:low\n');
+  assert.equal(JSON.parse(run(dir, 'ready', '--json').out)[0].model, 'anthropic/claude-opus-4-8');
+});
+
+test('check accepts a model per role and rejects a value that is not provider/id[:thinking]', () => {
+  const roles = 'worker-model: tokencrate/qwen3.8-27b\nreviewer-model: anthropic/claude-opus-4-8:xhigh\n' +
+    'scout-model: openrouter/qwen/qwen3-coder\norchestrator-model: openai/gpt-5.5:high\n' +
+    'milestone-model: anthropic/claude-opus-4-8:max\n';
+  assert.equal(checkWith({ 'PROJECT.md': project(roles) }).code, 0);
+  assert.equal(checkWith({ 'PROJECT.md': project('review-model: anthropic/claude-opus-4-8\n') }).code, 0);
+  for (const [line, pattern] of [
+    ['worker-model: claude-haiku-4-5', /^PROJECT\.md: worker-model is not provider\/id\[:off\|.*\]: claude-haiku-4-5$/m],
+    ['scout-model: <provider/id[:thinking]>', /scout-model is not provider\/id/],
+    ['reviewer-model:', /reviewer-model is not provider\/id\[.*\]: \(empty\)$/m],
+    ['review-model: a/b\nmilestone-model: a/b', /review-model and milestone-model are one key; keep milestone-model/],
+  ]) assertProblem({ 'PROJECT.md': project(`${line}\n`) }, pattern);
+});
+
+test('check requires a task model to be a role with a model or one of its values', () => {
+  const files = { ...cleanFiles(), 'PROJECT.md': project('worker-model: anthropic/claude-haiku-4-5\nreview-model: openai/gpt-5.5\n') };
+  const withModel = (model) => task('T-003', { deps: ['T-001', 'T-002'] }).replace('verify:', `model: ${model}\nverify:`);
+  for (const model of ['worker', 'milestone', 'anthropic/claude-haiku-4-5', 'anthropic/claude-haiku-4-5:low', 'openai/gpt-5.5']) {
+    const { code, out } = run(makeTree({ ...files, 'tasks/T-003-score.md': withModel(model) }), 'check');
+    assert.equal(code, 0, `${model}: ${out}`);
+  }
+  for (const [model, pattern] of [
+    ['reviewer', /T-003-score\.md: model reviewer: PROJECT\.md has no reviewer-model$/m],
+    ['anthropic/claude-opus-4-8', /model anthropic\/claude-opus-4-8 is none of PROJECT\.md's models; use a role with one \(worker, milestone\) or its value$/m],
+    ['', /model \(empty\) is none of/],
+  ]) {
+    const { code, out } = run(makeTree({ ...files, 'tasks/T-003-score.md': withModel(model) }), 'check');
+    assert.equal(code, 1, model);
+    assert.match(out, pattern);
+  }
+});
+
+test('new --model writes the model line and refuses one check would reject', () => {
+  const dir = makeTree({ ...cleanFiles(), 'PROJECT.md': project('reviewer-model: anthropic/claude-opus-4-8\n') });
+  const { code, out } = run(dir, 'new', 'core', 'hard', '--title', 'Hard', '--model', 'reviewer');
+  assert.equal(code, 0, out);
+  assert.match(readWork(dir, 'tasks/T-005-hard.md'), /\ndeps: \[\]\nmodel: reviewer\nverify:\n---\n/);
+  assert.equal(run(dir, 'check').code, 0);
+  for (const model of ['worker', 'anthropic/claude-haiku-4-5']) {
+    const res = run(dir, 'new', 'core', 'other', '--title', 'Other', '--model', model);
+    assert.equal(res.code, 2, model);
+    assert.match(res.err, /^work\.mjs: model /);
+  }
+  fs.writeFileSync(path.join(dir, 'PROJECT.md'), '# no frontmatter\n');
+  assertRefused(dir, ['new', 'core', 'other', '--title', 'Other', '--model', 'reviewer'], /^work\.mjs: PROJECT\.md: no frontmatter/);
+});
+
 test('status prints counts, open blockers, and ids', () => {
   const dir = makeTree({
     ...cleanFiles(),
@@ -427,6 +486,46 @@ test('set todo -> doing changes only the status line', () => {
   assert.equal(run(dir, 'check').code, 0);
 });
 
+test('brief prints the contract, task, script, and report or verdict path of a worker or reviewer', () => {
+  const dir = makeTree(cleanFiles());
+  const contract = (role) => fileURLToPath(new URL(`../skills/orchestrating/references/roles/${role}.md`, import.meta.url));
+  const task = path.join(dir, 'tasks', 'T-002-ball.md');
+  assert.deepEqual(run(dir, 'brief', 'T-002', 'worker'), {
+    code: 0,
+    out: `Role: worker; follow ${contract('worker')}\nTask: ${task} (read it first; it is your requirements)\n` +
+      `Work: node ${SCRIPT}\nReport: ${path.join(dir, 'reports', 'T-002.md')}\n`,
+    err: '',
+  });
+  const reviewer = JSON.parse(run(dir, 'brief', 'T-002', 'reviewer', '--json').out);
+  const verdict = path.join(dir, 'reports', 'T-002.review.md');
+  assert.deepEqual({ ...reviewer, text: undefined }, { id: 'T-002', role: 'reviewer', task, report: verdict, text: undefined });
+  assert.equal(reviewer.text.split('\n')[0], `Role: reviewer; follow ${contract('reviewer')}`);
+  assert.equal(reviewer.text.split('\n')[3], `Verdict: ${verdict} (first line pass or fail: <reason>)`);
+  assert.ok(fs.existsSync(contract('worker')) && fs.existsSync(contract('reviewer')));
+  assertRefused(dir, ['brief', 'T-099', 'worker'], /unknown task T-099/);
+  for (const bad of [['brief', 'T-002', 'scout'], ['brief', 'T-002'], ['brief', 'T2', 'worker']]) {
+    assert.equal(run(dir, ...bad).code, 2, bad.join(' '));
+  }
+});
+
+test('brief prints the contract, milestone, verify, and verdict path of a milestone review', () => {
+  const dir = makeTree({ ...cleanFiles(), 'PROJECT.md': project() + '2. M2 Score: the score counts\n' });
+  const contract = fileURLToPath(new URL('../skills/orchestrating/references/roles/reviewer.md', import.meta.url));
+  const verdict = path.join(dir, 'reports', 'M2.review.md');
+  assert.deepEqual(run(dir, 'brief', 'M2', 'reviewer'), {
+    code: 0,
+    out: `Role: reviewer; follow ${contract}\nMilestone: M2 Score: the score counts\nVerify: npm test\n` +
+      `Verdict: ${verdict} (first line pass or fail: <reason>)\n`,
+    err: '',
+  });
+  const json = JSON.parse(run(dir, 'brief', 'M1', 'reviewer', '--json').out);
+  assert.deepEqual({ ...json, text: undefined },
+    { id: 'M1', role: 'reviewer', milestone: 'M1 Ball: the ball bounces', verify: 'npm test',
+      report: path.join(dir, 'reports', 'M1.review.md'), text: undefined });
+  assertRefused(dir, ['brief', 'M3', 'reviewer'], /PROJECT\.md lists no M3 under "Milestones:"/);
+  assert.equal(run(dir, 'brief', 'M1', 'worker').code, 2);
+});
+
 test('set --json', () => {
   const dir = makeTree(cleanFiles());
   assert.deepEqual(JSON.parse(run(dir, 'set', 'T-002', 'doing', '--json').out),
@@ -451,21 +550,37 @@ test('set refuses moves outside the table', () => {
   assertRefused(dir, ['set', 'T-004', 'todo'], /cannot move doing -> todo/);
   assertRefused(dir, ['set', 'T-001', 'todo'], /cannot move done -> todo/);
   assertRefused(dir, ['set', 'T-005', 'todo'], /cannot move dropped -> todo/);
-  assertRefused(dir, ['set', 'T-004', 'doing'], /cannot move doing -> doing/);
+});
+
+test('set to the status a task has succeeds without a change, and a note still lands', () => {
+  const dir = makeTree({ ...cleanFiles(), 'tasks/T-005-x.md': task('T-005', { status: 'review' }) });
+  const before = snapshot(dir);
+  assert.deepEqual(run(dir, 'set', 'T-005', 'review'), { code: 0, out: 'T-005: already review\n', err: '' });
+  // No report and no verdict: the move's own checks do not run again.
+  assert.equal(run(dir, 'set', 'T-001', 'done').out, 'T-001: already done\n');
+  assert.deepEqual(snapshot(dir), before);
+  assert.deepEqual(JSON.parse(run(dir, 'set', 'T-004', 'doing', '--note', 'again', '--json').out),
+    { id: 'T-004', from: 'doing', to: 'doing', file: 'tasks/T-004-menu.md' });
+  assert.equal(readWork(dir, 'tasks/T-004-menu.md'),
+    cleanFiles()['tasks/T-004-menu.md'] + `\n## Notes\n- ${today()} again\n`);
+  assert.equal(run(dir, 'set', 'T-004', 'started').code, 2);
 });
 
 test('set review needs the report', () => {
   const dir = makeTree(cleanFiles());
-  assertRefused(dir, ['set', 'T-004', 'review'], /T-004: review needs reports\/T-004\.md/);
+  assertRefused(dir, ['set', 'T-004', 'review'], /^work\.mjs: T-004: review needs \S+\/work\/reports\/T-004\.md; there is none$/m);
   fs.writeFileSync(path.join(dir, 'reports/T-004.md'), 'report\n');
   assert.equal(run(dir, 'set', 'T-004', 'review').code, 0);
 });
 
 test('set done needs a review that starts with pass', () => {
   const dir = makeTree({ ...cleanFiles(), 'tasks/T-005-x.md': task('T-005', { status: 'review' }), 'reports/T-005.md': 'r\n' });
-  assertRefused(dir, ['set', 'T-005', 'done'], /done needs reports\/T-005\.review\.md starting with pass/);
-  fs.writeFileSync(path.join(dir, 'reports/T-005.review.md'), 'fail: no test\n');
-  assertRefused(dir, ['set', 'T-005', 'done'], /starting with pass/);
+  // The refusal names the verdict's path as the caller reaches it.
+  const review = path.join(dir, 'reports', 'T-005.review.md');
+  const escaped = review.replace(/[\\^$.*+?()[\]{}|]/g, '\\$&');
+  assertRefused(dir, ['set', 'T-005', 'done'], new RegExp(`done needs ${escaped} starting with pass; there is none`));
+  fs.writeFileSync(review, 'fail: no test\n');
+  assertRefused(dir, ['set', 'T-005', 'done'], /starting with pass; it starts with "fail: no test"/);
   fs.writeFileSync(path.join(dir, 'reports/T-005.review.md'), 'pass\n');
   assert.equal(run(dir, 'set', 'T-005', 'done').code, 0);
 });
@@ -762,7 +877,7 @@ test('every command takes --json', () => {
   const src = fs.readFileSync(SCRIPT, 'utf8');
   const usage = /const USAGE = \{([\s\S]*?)\n\};/.exec(src)[1];
   const lines = usage.split('\n').filter((l) => /^\s+\w+: /.test(l));
-  assert.equal(lines.length, 11);
+  assert.equal(lines.length, 12);
   for (const line of lines) assert.match(line, /\[--json\]',$/, line);
 });
 
@@ -794,7 +909,10 @@ test('init writes a flat project whose placeholders check lists until they are f
   assert.equal(code, 0, out);
   assert.deepEqual(Object.keys(snapshot(dir)).sort(), ['BLOCKERS.md', 'DECISIONS.md', 'PROJECT.md', 'STATE.md']);
   const project = readWork(dir, 'PROJECT.md');
-  assert.match(project, /^---\nautopilot: true\nmemory: true\nverify: \[fill: [^\]]+\]\n# review-model: /);
+  assert.match(project, /^---\nautopilot: true\nmemory: true\nverify: \[fill: [^\]]+\]\n# Models per role /);
+  for (const role of ['worker', 'reviewer', 'scout', 'orchestrator', 'milestone']) {
+    assert.match(project, new RegExp(`^# ${role}-model: <provider/id\\[:thinking\\]>$`, 'm'), role);
+  }
   for (const key of ['Goal', 'Done when', 'Scope', 'Direction', 'Stop and ask the human only when']) {
     assert.match(project, new RegExp(`^${key}: \\[fill: `, 'm'), key);
   }
@@ -803,7 +921,7 @@ test('init writes a flat project whose placeholders check lists until they are f
   const check = run(dir, 'check');
   assert.equal(check.code, 1);
   assert.match(check.out, /^PROJECT\.md: line 4 still has \[fill: one command that proves the whole project works\]$/m);
-  assert.match(check.out, /^PROJECT\.md: line 8 still has \[fill: project name\]$/m);
+  assert.match(check.out, /^PROJECT\.md: line 13 still has \[fill: project name\]$/m);
   fill(dir);
   assert.deepEqual(run(dir, 'check'), { code: 0, out: 'ok: 0 tasks\n', err: '' });
   assert.equal(run(dir, 'new', 'core', 'first', '--title', 'First').code, 0);

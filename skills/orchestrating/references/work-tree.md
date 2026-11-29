@@ -26,7 +26,9 @@ everything else, including each `[fill: ...]` that `init` left.
 init [--areas a,b] [--autopilot] [--memory]
 ready | status | check
 new <area> <slug> --title "<title>" [--deps T-001,T-002] [--verify "<command>"]
+    [--model <role|provider/id>]
 set <T-id> <status> [--note "<text>"]
+brief <T-id> <worker|reviewer> | brief <M-id> reviewer
 note <T-id> "<text>"
 decide "<title>" --why "<text>" --rejected "<text>" --owner "<text>"
        --cost "<text>" [--area <area>] [--ruling]
@@ -36,10 +38,12 @@ show <T-id|D-id|B-id>
 ```
 
 All take `--dir <work dir>` (default `./work`) and `--json`; text
-arguments are one line. `block` sets the named tasks to `blocked`;
-`answer` prints them, and you set them back to `todo`. `init --areas`
-also writes the architecture document at `docs/architecture.md` unless
-the project has one.
+arguments are one line. `brief` prints the first lines of a worker or
+reviewer brief, with the paths `set` checks; for a milestone (`M1`),
+those of its review, with its line under `Milestones:` and `verify`.
+`block` sets the named tasks to `blocked`; `answer` prints them, and
+you set them back to `todo`. `init --areas` also writes the architecture document at
+`docs/architecture.md` unless the project has one.
 
 ## PROJECT.md
 
@@ -49,7 +53,8 @@ autopilot: true
 memory: true
 verify: npm test
 architecture: docs/architecture.md
-review-model: <provider/model>
+worker-model: <provider/id[:thinking]>
+milestone-model: <provider/id[:thinking]>
 ---
 
 # <Project name>
@@ -66,11 +71,16 @@ Stop and ask the human only when: <the project's own stop conditions>
 
 `verify` proves the whole project works. Optional: `autopilot` lets the
 harness keep you going while tasks are ready; `memory` means read
-[memory](memory.md); `architecture` is a path from the project root;
-`review-model` adds a second milestone review on that (stronger) model.
-`check` requires a `verify` that parses as a shell command, text on
-the `Goal:` and `Done when:` lines or a list (`- `, `* `, or `1. `)
-under them, and a `1. ` line under `Milestones:`.
+[memory](memory.md); `architecture` is a path from the project root.
+`<role>-model` runs a role on a model of the harness's model list:
+`worker`, `reviewer`, `scout`, `orchestrator` (area orchestrators), and
+`milestone` (the milestone review; also read as `review-model`). A
+value is `provider/id`, optionally with a thinking level
+`:off|minimal|low|medium|high|xhigh|max`; a role without one keeps the
+harness's default. `check` requires a `verify` that parses as a shell
+command, each `<role>-model` in that format, text on the `Goal:` and
+`Done when:` lines or a list (`- `, `* `, or `1. `) under them, and a
+`1. ` line under `Milestones:`.
 
 ## The architecture document
 
@@ -155,16 +165,24 @@ verify: npm test -- physics
 <what landed, written by the worker; ≤3 lines; dependent tasks read it>
 ```
 
-Boxes stay unticked; the verdict is the record.
+Boxes stay unticked; the verdict is the record. An optional `model:`
+line after `deps` (`new --model`) runs every child dispatched on the
+task on that model, such as a strong one for a hard task: a role with a
+`<role>-model` in `PROJECT.md`, or one of its values; `check` reports
+any other.
 
 Status moves (`set` refuses others):
 
-- todo → doing: the orchestrator dispatches it.
+- todo → doing: the worker, before it changes anything. `doing` is no
+  lock: you dispatch one worker per task.
 - doing → review: the worker, after its report.
 - review → done: the orchestrator, after a `pass` verdict.
 - review → doing: after a `fail`, reason in `--note`.
 - done → review: the change is not in git.
 - any → blocked / dropped, blocked → todo: the orchestrator, with a note.
+
+`set` to the status a task already has succeeds and changes only the
+notes (`--note`), so repeating a move another agent made is no error.
 
 Ready: `todo` with every dep `done`. A dispatched task needs at least one
 Acceptance criterion. A move back to `doing` or `review` deletes a `pass`

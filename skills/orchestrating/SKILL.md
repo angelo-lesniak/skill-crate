@@ -55,8 +55,8 @@ Resume, at every start after the first (new session, compaction, crash):
 1. `work.mjs ready`. With areas, dispatch the orchestrator of an area
    with ready tasks (area brief) instead; it runs steps 2-4. Rule on its
    `ESCALATIONS`, go to step 5.
-2. `work.mjs set <id> doing`; dispatch a worker with a brief. Wait for
-   its return block; never poll it or read its transcript.
+2. Dispatch a worker with a brief; it moves the task to `doing`. Wait
+   for its return block; never poll it or read its transcript.
 3. On its status:
    - `DONE`: dispatch a reviewer.
    - `DONE_WITH_CONCERNS`: read the concerns; rule (`decide --ruling`)
@@ -70,9 +70,10 @@ Resume, at every start after the first (new session, compaction, crash):
    "<reason>"`; the next worker reads the verdict. After three dispatches
    of one task, rule: split, change the approach, or drop it.
 5. `ready` empty and nothing `doing` or `review`:
-   - the milestone's tasks all `done`: dispatch a reviewer on its exit
-     criterion with `verify` (`reports/M<n>.review.md`); with
-     `review-model` in `PROJECT.md`, a second reviewer on that model.
+   - the milestone's tasks all `done`: dispatch a reviewer with the
+     lines of `work.mjs brief M<n> reviewer` (its exit criterion,
+     `verify`, and `reports/M<n>.review.md`), on `milestone-model` when
+     `PROJECT.md` names one.
      `fail`: one task per finding. `pass`: write the next milestone's
      tasks; after the last milestone, check `Done when`, report, stop.
    - only `blocked` tasks: take the default of each reversible blocker
@@ -82,7 +83,10 @@ Resume, at every start after the first (new session, compaction, crash):
      drop the task.
 
 Two subagents at once only when their files do not overlap; never a
-reviewer on files a worker is still writing.
+reviewer on files a worker is still writing. Each child runs on its
+task's `model` (`ready` shows it), else on the `<role>-model` of
+`PROJECT.md`, else on its default; [harnesses](references/harnesses.md#models)
+says how to pass one.
 
 ## Briefs
 
@@ -91,15 +95,20 @@ paste or read back stays in your context. Under 20 lines; if a worker
 brief needs more, fix the task file.
 
 ```text
-Role: worker (or reviewer, scout, orchestrator)
+Role: worker; follow <this skill>/references/roles/worker.md
 Task: work/tasks/T-004-ball-bounce.md (read it first; it is your requirements)
 Work: node <this skill>/scripts/work.mjs
+Report: work/reports/T-004.md
 Context: <one line: where this task fits>
 Decisions: D-003; <interfaces or rulings the task file cannot know>
 ```
 
-A reviewer brief adds the worker's `FILES:` line. A scout brief is a
-question and a findings path (`work/findings/<topic>.md`); scouts also
+The first four lines are what `work.mjs brief T-004 worker` prints; copy
+them unchanged, never write these paths yourself. A reviewer brief
+starts with `brief <id> reviewer`, whose `Verdict:` line is the path
+`set done` checks, and adds the worker's `FILES:` line; a milestone
+review's brief is what `brief M<n> reviewer` prints. A scout brief is
+a question and a findings path (`work/findings/<topic>.md`); scouts also
 fill a task's Pointers before its worker starts. An area brief names
 `work/areas/<area>/SCOPE.md` and when to return (a task count or a
 milestone).

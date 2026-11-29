@@ -50,7 +50,14 @@ Topics, in this order:
 11. Stop conditions (propose): what makes you stop and ask, beyond the
     list in the skill.
 
-Ask about memory only when the session has a memory tool.
+Ask about memory only when the session has a memory tool. Ask about
+models only when the harness lists models besides the session's
+([harnesses](harnesses.md#models)): one choice of which roles run on
+which model, the options built from exact ids of that list, never from
+memory; recommend every role on the session model unless the human
+named another. With an `orchestrator-model`, propose a `reviewer-model`
+too: in some harnesses an area's reviewers otherwise run on the
+orchestrator's model.
 
 ## Areas
 
@@ -71,7 +78,8 @@ coordinator for everything, or one per part: `engine` (src/engine/) and
 1. `node <this skill>/scripts/work.mjs init [--areas <a>,<b>]
    [--autopilot] [--memory]`; it refuses an existing `work/`.
 2. Replace every `[fill: ...]` in the files it lists with the answers;
-   Platform, Size, and Out of scope go on the `Scope:` line. The
+   Platform, Size, and Out of scope go on the `Scope:` line; chosen
+   models replace their commented `<role>-model` lines. The
    `verify:` line holds the command and nothing else, because agents run
    it as is; what it checks goes under `Done when:`. A direction
    left open: `Direction: open: <the question>; settle via creative

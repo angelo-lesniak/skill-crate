@@ -15,11 +15,12 @@ section, `work/areas/<area>/STATE.md` if present, `work/PROJECT.md`; run
 output in a file. Trust files and git over the brief.
 
 Loop over your area's tasks:
-1. `work.mjs ready`; `work.mjs set <id> doing`. Dispatch a `worker` with a
-   brief of at most 20 lines: `Role: worker`, the task file path ("read it
-   first; it is your requirements"), the `work.mjs` command, one line on
-   where it fits, the decisions and interfaces it needs.
-2. `DONE`: dispatch a `reviewer` with the worker's `FILES:` line.
+1. `work.mjs ready`. Dispatch a `worker` with a brief of at most 20
+   lines: the lines `work.mjs brief <id> worker` prints, unchanged, one
+   line on where it fits, the decisions and interfaces it needs. The
+   worker moves the task to `doing`.
+2. `DONE`: dispatch a `reviewer` with the lines of `work.mjs brief <id>
+   reviewer` and the worker's `FILES:` line.
    `DONE_WITH_CONCERNS`: rule (`work.mjs decide ... --area <area>
    --ruling`) only if a concern changes the plan, then a reviewer.
    `NEEDS_CONTEXT`: `work.mjs note <id> "<answer>"`, dispatch again.
@@ -31,7 +32,8 @@ Loop over your area's tasks:
 4. Nothing ready and nothing `doing` or `review`: return.
 Two children at once only when their files do not overlap; never a
 reviewer on files a worker is still writing; `async: false` with a `tasks`
-list.
+list. Each child runs on the model `ready` shows for its task, else on the
+`<role>-model` of `PROJECT.md`; with none, pass no model.
 
 Decide what your scope lets you decide (`work.mjs decide "<title>" --why
 --rejected --owner "area <area>" --cost --area <area>`). Do not bridge
