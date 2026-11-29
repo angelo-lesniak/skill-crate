@@ -18,10 +18,12 @@ work/
 
 ## Commands
 
-`work.mjs` writes statuses, notes, decisions, and blockers in the right
-format with the next free id; `check` validates everything else.
+`work.mjs` writes a new project's files, statuses, notes, decisions, and
+blockers in the right format with the next free id; `check` validates
+everything else, including each `[fill: ...]` that `init` left.
 
 ```text
+init [--areas a,b] [--autopilot] [--memory]
 ready | status | check
 new <area> <slug> --title "<title>" [--deps T-001,T-002] [--verify "<command>"]
 set <T-id> <status> [--note "<text>"]
@@ -35,7 +37,9 @@ show <T-id|D-id|B-id>
 
 All take `--dir <work dir>` (default `./work`) and `--json`; text
 arguments are one line. `block` sets the named tasks to `blocked`;
-`answer` prints them, and you set them back to `todo`.
+`answer` prints them, and you set them back to `todo`. `init --areas`
+also writes the architecture document at `docs/architecture.md` unless
+the project has one.
 
 ## PROJECT.md
 
@@ -52,6 +56,8 @@ review-model: <provider/model>
 
 Goal: <what exists when done; ≤5 lines>
 Done when: <observable checks>
+Scope: <ceilings: what is out, sizes, platform>
+Direction: <feel, must-haves, no-gos, references; or none>
 Milestones:
 1. M1 <name>: <exit criterion a reviewer can check>
 Areas: <area> -> work/areas/<area>/SCOPE.md, owner
@@ -62,6 +68,9 @@ Stop and ask the human only when: <the project's own stop conditions>
 harness keep you going while tasks are ready; `memory` means read
 [memory](memory.md); `architecture` is a path from the project root;
 `review-model` adds a second milestone review on that (stronger) model.
+`check` requires a `verify` that parses as a shell command, text on
+the `Goal:` and `Done when:` lines or a list (`- `, `* `, or `1. `)
+under them, and a `1. ` line under `Milestones:`.
 
 ## The architecture document
 
@@ -69,7 +78,8 @@ The system map, for a project with more than one area: what each area
 is for, how areas interact, which tooling exists or gets built. The top
 orchestrator writes it before the first area starts; an area changes
 only its own section, after its parent's ruling. Each `## ` section is
-≤80 lines, so a task points to one (`docs/architecture.md#physics`).
+≤80 lines, so a task points to one (`docs/architecture.md#physics`);
+each area in `work/areas/` has a `## <area>` section.
 
 ```markdown
 ## Overview      <parts and main flow; ≤20 lines>
@@ -90,6 +100,9 @@ Last verified: <commit> `<verify>` pass
 Next: 1. <next action> 2. ... (≤3)
 Notes: <≤5 lines no other file holds>
 ```
+
+`init` writes `Milestone: none; PROJECT.md awaits the human's approval`;
+`check` reports any task while that line stands.
 
 ## Decisions and blockers
 

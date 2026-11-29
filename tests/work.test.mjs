@@ -16,11 +16,15 @@ function task(id, { title = `Task ${id}`, status = 'todo', area = 'core', deps =
     `deps: [${deps.join(', ')}]\nverify: ${verify}\n---\n\n## Goal\n\n## Acceptance\n- [ ] it works\n`;
 }
 
+// A PROJECT.md that check accepts, with `front` as extra frontmatter lines.
+const project = (front = '') => `---\n${front}verify: npm test\n---\n\n# Game\n\nGoal: a game\n` +
+  'Done when: npm test passes\nMilestones:\n1. M1 Ball: the ball bounces\n';
+
 // A clean tree: T-001 done, T-002 todo on T-001 (ready), T-003 todo on
 // T-002 (waiting), T-004 doing, plus one open and one answered blocker.
 function cleanFiles() {
   return {
-    'PROJECT.md': '---\nautopilot: true\nverify: npm test\n---\n\n# Game\n',
+    'PROJECT.md': project('autopilot: true\n'),
     'STATE.md': '# State\n',
     'DECISIONS.md': '# Decisions\n\n## D-001: Fixed steps\n- Why: replays\n',
     'BLOCKERS.md': '# Blockers\n\n## B-001: Licence?\n- Status: open\n- Blocks: T-003\n\n' +
@@ -181,8 +185,56 @@ test('check: PROJECT.md without frontmatter', () => {
   assertProblem({ 'PROJECT.md': '# Game\n' }, /^PROJECT\.md: no frontmatter/m);
 });
 
-test('check: PROJECT.md with empty frontmatter passes', () => {
-  assert.equal(checkWith({ 'PROJECT.md': '---\n---\n# Game\n' }).code, 0);
+test('check: PROJECT.md needs verify, Goal, Done when, and a milestone', () => {
+  assert.equal(checkWith({ 'PROJECT.md': project() }).code, 0);
+  const { code, out } = checkWith({ 'PROJECT.md': '---\nverify:\n---\n# Game\nGoal:\nMilestones:\n- M1 x: y\n' });
+  assert.equal(code, 1);
+  assert.equal(out, [
+    'verify is missing or empty', '"Goal:" line is missing or empty', '"Done when:" line is missing or empty',
+    '"Milestones:" line is missing or has no "1. " line after it',
+  ].map((p) => `PROJECT.md: ${p}\n`).join(''));
+});
+
+test('check: PROJECT.md verify must parse as a shell command, which check does not run', () => {
+  const marker = path.join(os.tmpdir(), `work-test-ran-${process.pid}`);
+  const prose = project().replace('verify: npm test', `verify: npm run verify (runs node --test) && touch ${marker}`);
+  const { code, out } = checkWith({ 'PROJECT.md': prose });
+  assert.equal(code, 1);
+  assert.match(out, /^PROJECT\.md: verify is not a valid shell command: line 1: syntax error near unexpected token `\('$/m);
+  const valid = project().replace('verify: npm test', `verify: node --test && touch ${marker} | tee "$(date)"`);
+  assert.equal(checkWith({ 'PROJECT.md': valid }).code, 0);
+  assert.equal(fs.existsSync(marker), false);
+});
+
+test('check: a list on the lines after Goal, Done when, or Milestones counts as text', () => {
+  for (const list of ['- npm test passes\n- the game is committed', '* npm test passes', '\n\n1. npm test passes']) {
+    const listed = project().replace(/^Done when: .*$/m, `Done when:\n${list}`);
+    assert.equal(checkWith({ 'PROJECT.md': listed }).code, 0, list);
+  }
+  const goal = project().replace(/^Goal: .*$/m, 'Goal:\n\n* a game');
+  assert.equal(checkWith({ 'PROJECT.md': goal }).code, 0);
+  const milestones = project().replace(/^Milestones:\n/m, 'Milestones:\n\n');
+  assert.equal(checkWith({ 'PROJECT.md': milestones }).code, 0);
+  const indented = project().replace(/^Done when: .*$/m, 'Done when:\n  - npm test passes')
+    .replace(/^1\. /m, '  1. ');
+  assert.equal(checkWith({ 'PROJECT.md': indented }).code, 0);
+  const second = project().replace(/^1\. /m, '2. ');
+  assert.match(checkWith({ 'PROJECT.md': second }).out, /"Milestones:" line is missing or has no "1\. " line after it/);
+  const heading = project().replace(/^Done when: .*$/m, 'Done when:\n\n## Notes\n- npm test passes');
+  assert.match(checkWith({ 'PROJECT.md': heading }).out, /"Done when:" line is missing or empty/);
+});
+
+test('check reports a placeholder however it is spelled, and one that runs past its line', () => {
+  for (const shown of ['[fill]', '[Fill:sizes]', '[ fill ]', '[fill: what is out,']) {
+    const { code, out } = checkWith({ 'PROJECT.md': project() + `Scope: ${shown}\nsizes]\n` });
+    assert.equal(code, 1, shown);
+    assert.equal(out, `PROJECT.md: line 11 still has ${shown}\n`);
+  }
+  for (const shown of ['([fill])', '"[fill: x]"']) {
+    assert.equal(checkWith({ 'PROJECT.md': project() + `Scope: ${shown}\n` }).code, 1, shown);
+  }
+  const code = 'Direction: fill the screen; css [fill="red"], [filler], ctx[fill], style[ Fill ], rows[0][fill]\n';
+  assert.equal(checkWith({ 'PROJECT.md': project() + code }).code, 0);
 });
 
 test('check: PROJECT.md autopilot not a boolean', () => {
@@ -190,8 +242,9 @@ test('check: PROJECT.md autopilot not a boolean', () => {
 });
 
 test('check: PROJECT.md longer than 150 lines', () => {
-  assert.equal(checkWith({ 'PROJECT.md': '---\n---\n' + 'x\n'.repeat(148) }).code, 0);
-  assertProblem({ 'PROJECT.md': '---\n---\n' + 'x\n'.repeat(149) }, /PROJECT\.md: longer than 150 lines/);
+  const lines = project().split('\n').length - 1;
+  assert.equal(checkWith({ 'PROJECT.md': project() + 'x\n'.repeat(150 - lines) }).code, 0);
+  assertProblem({ 'PROJECT.md': project() + 'x\n'.repeat(151 - lines) }, /PROJECT\.md: longer than 150 lines/);
 });
 
 test('check: STATE.md longer than 60 lines', () => {
@@ -297,7 +350,7 @@ test('new writes the next id with the skeleton', () => {
 });
 
 test('new allocates max+1, wider than three digits when needed', () => {
-  const dir = makeTree({ 'PROJECT.md': '---\n---\n', 'tasks/T-007-a.md': task('T-007') });
+  const dir = makeTree({ 'PROJECT.md': project(), 'tasks/T-007-a.md': task('T-007') });
   assert.match(run(dir, 'new', 'core', 'b', '--title', 'B').out, /T-008-b\.md$/m);
   fs.writeFileSync(path.join(dir, 'tasks/T-999-c.md'), task('T-999'));
   assert.match(run(dir, 'new', 'core', 'd', '--title', 'D').out, /T-1000-d\.md$/m);
@@ -305,7 +358,7 @@ test('new allocates max+1, wider than three digits when needed', () => {
 });
 
 test('new starts at T-001 in an empty tree and prints --json', () => {
-  const dir = makeTree({ 'PROJECT.md': '---\n---\n' });
+  const dir = makeTree({ 'PROJECT.md': project() });
   const res = JSON.parse(run(dir, 'new', 'core', 'first', '--title', 'First', '--json').out);
   assert.deepEqual(res, { id: 'T-001', path: path.join(dir, 'tasks/T-001-first.md') });
   assert.match(fs.readFileSync(res.path, 'utf8'), /\ndeps: \[\]\nverify:\n/);
@@ -628,8 +681,7 @@ test('show prints one entry or a task file', () => {
 });
 
 test('check: architecture file named in PROJECT.md', () => {
-  const project = '---\narchitecture: docs/ARCHITECTURE.md\n---\n# Game\n';
-  const dir = makeTree({ ...cleanFiles(), 'PROJECT.md': project });
+  const dir = makeTree({ ...cleanFiles(), 'PROJECT.md': project('architecture: docs/ARCHITECTURE.md\n') });
   assert.match(run(dir, 'check').out, /^PROJECT\.md: architecture docs\/ARCHITECTURE\.md does not exist$/m);
   const arch = path.join(path.dirname(dir), 'docs/ARCHITECTURE.md');
   fs.mkdirSync(path.dirname(arch));
@@ -710,7 +762,7 @@ test('every command takes --json', () => {
   const src = fs.readFileSync(SCRIPT, 'utf8');
   const usage = /const USAGE = \{([\s\S]*?)\n\};/.exec(src)[1];
   const lines = usage.split('\n').filter((l) => /^\s+\w+: /.test(l));
-  assert.equal(lines.length, 10);
+  assert.equal(lines.length, 11);
   for (const line of lines) assert.match(line, /\[--json\]',$/, line);
 });
 
@@ -720,4 +772,110 @@ test('check: an ## Acceptance heading with the criterion on the same line is no 
   assert.equal(checkWith({ 'tasks/T-004-menu.md': sameLine('todo') }).code, 0);
   const dir = makeTree({ ...cleanFiles(), 'tasks/T-002-ball.md': sameLine('todo').replace(/T-004/g, 'T-002') });
   assertRefused(dir, ['set', 'T-002', 'doing'], /T-002: ## Acceptance lists no criterion/);
+});
+
+// A temporary project root without work/, for init.
+function makeRoot() {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'work-test-'));
+  roots.push(root);
+  return root;
+}
+
+// Replaces every placeholder the way an interview would.
+function fill(dir) {
+  for (const [rel, text] of Object.entries(snapshot(dir))) {
+    fs.writeFileSync(path.join(dir, rel), text.replace(/\[fill: [^\]]*\]/g, 'filled'));
+  }
+}
+
+test('init writes a flat project whose placeholders check lists until they are filled', () => {
+  const dir = path.join(makeRoot(), 'work');
+  const { code, out } = run(dir, 'init', '--autopilot', '--memory');
+  assert.equal(code, 0, out);
+  assert.deepEqual(Object.keys(snapshot(dir)).sort(), ['BLOCKERS.md', 'DECISIONS.md', 'PROJECT.md', 'STATE.md']);
+  const project = readWork(dir, 'PROJECT.md');
+  assert.match(project, /^---\nautopilot: true\nmemory: true\nverify: \[fill: [^\]]+\]\n# review-model: /);
+  for (const key of ['Goal', 'Done when', 'Scope', 'Direction', 'Stop and ask the human only when']) {
+    assert.match(project, new RegExp(`^${key}: \\[fill: `, 'm'), key);
+  }
+  assert.match(project, /^Milestones:\n1\. M1 \[fill: name\]: \[fill: /m);
+  assert.doesNotMatch(project, /architecture:|^Areas:/m);
+  const check = run(dir, 'check');
+  assert.equal(check.code, 1);
+  assert.match(check.out, /^PROJECT\.md: line 4 still has \[fill: one command that proves the whole project works\]$/m);
+  assert.match(check.out, /^PROJECT\.md: line 8 still has \[fill: project name\]$/m);
+  fill(dir);
+  assert.deepEqual(run(dir, 'check'), { code: 0, out: 'ok: 0 tasks\n', err: '' });
+  assert.equal(run(dir, 'new', 'core', 'first', '--title', 'First').code, 0);
+});
+
+test('init without --autopilot sets it false and adds no memory key', () => {
+  const dir = path.join(makeRoot(), 'work');
+  assert.equal(run(dir, 'init').code, 0);
+  assert.match(readWork(dir, 'PROJECT.md'), /^---\nautopilot: false\nverify: /);
+});
+
+test('init --areas writes each scope, area state, and the architecture document', () => {
+  const root = makeRoot();
+  const dir = path.join(root, 'work');
+  const { code, out } = run(dir, 'init', '--areas', 'engine,ui', '--json');
+  assert.equal(code, 0, out);
+  assert.deepEqual(JSON.parse(out).files.map((f) => path.relative(root, f)), [
+    'work/PROJECT.md', 'work/STATE.md', 'work/DECISIONS.md', 'work/BLOCKERS.md', 'work/areas/engine/SCOPE.md',
+    'work/areas/engine/STATE.md', 'work/areas/ui/SCOPE.md', 'work/areas/ui/STATE.md', 'docs/architecture.md']);
+  assert.match(readWork(dir, 'PROJECT.md'), /^architecture: docs\/architecture\.md$/m);
+  assert.match(readWork(dir, 'PROJECT.md'), /^Areas:\n- engine -> work\/areas\/engine\/SCOPE\.md, area orchestrator\n- ui -> /m);
+  assert.match(readWork(dir, 'areas/ui/SCOPE.md'), /^# Area: ui\n[\s\S]*^Architecture: docs\/architecture\.md#ui$[\s\S]*^Out of scope: engine$/m);
+  const architecture = fs.readFileSync(path.join(root, 'docs/architecture.md'), 'utf8');
+  assert.deepEqual(architecture.match(/^## .*/gm), ['## Overview', '## engine', '## ui', '## Interactions', '## Tooling', '## Conventions']);
+  const check = run(dir, 'check').out;
+  assert.match(check, /^areas\/engine\/SCOPE\.md: line 2 still has \[fill: one sentence\]$/m);
+  assert.match(check, /^docs\/architecture\.md: line 4 still has \[fill: /m);
+  fill(dir);
+  fs.writeFileSync(path.join(root, 'docs/architecture.md'), architecture.replace(/\[fill: [^\]]*\]/g, 'filled'));
+  assert.deepEqual(run(dir, 'check'), { code: 0, out: 'ok: 0 tasks\n', err: '' });
+});
+
+test('init keeps an architecture document the project has', () => {
+  const root = makeRoot();
+  fs.mkdirSync(path.join(root, 'docs'));
+  fs.writeFileSync(path.join(root, 'docs/architecture.md'), '## Overview\nexisting\n');
+  const { code, out } = run(path.join(root, 'work'), 'init', '--areas', 'a,b');
+  assert.equal(code, 0, out);
+  assert.doesNotMatch(out, /architecture/);
+  assert.equal(fs.readFileSync(path.join(root, 'docs/architecture.md'), 'utf8'), '## Overview\nexisting\n');
+  const check = run(path.join(root, 'work'), 'check').out;
+  assert.match(check, /^docs\/architecture\.md: no "## a" section for area a$/m);
+  assert.match(check, /^docs\/architecture\.md: no "## b" section for area b$/m);
+  fs.appendFileSync(path.join(root, 'docs/architecture.md'), '## a\nx\n## b \ny\n');
+  assert.doesNotMatch(run(path.join(root, 'work'), 'check').out, /section for area/);
+});
+
+test('check: tasks while STATE.md says PROJECT.md awaits approval', () => {
+  const awaiting = "Milestone: none; PROJECT.md awaits the human's approval\n";
+  assertProblem({ 'STATE.md': awaiting }, /^STATE\.md: PROJECT\.md awaits approval, yet tasks exist$/m);
+});
+
+test('init refuses a work directory with files and accepts an empty one', () => {
+  const dir = makeTree({ 'PROJECT.md': 'mine\n' });
+  assertRefused(dir, ['init'], /exists and is not empty; init starts a new project only/);
+  const empty = path.join(makeRoot(), 'work');
+  fs.mkdirSync(empty);
+  assert.equal(run(empty, 'init').code, 0);
+});
+
+test('init refuses bad areas with a usage error and writes nothing', () => {
+  const root = makeRoot();
+  for (const areas of ['one', 'a,a', 'Bad,b', 'a,b c', '']) {
+    const { code, err } = run(path.join(root, 'work'), 'init', '--areas', areas);
+    assert.equal(code, 2, `${areas}: ${err}`);
+  }
+  assert.equal(run(path.join(root, 'work'), 'init', '--title', 'x').code, 2);
+  assert.deepEqual(fs.readdirSync(root), []);
+});
+
+test('check reports a placeholder left in STATE.md and an area scope', () => {
+  assertProblem({ 'STATE.md': '# State\nNext: [fill: next step]\n' }, /^STATE\.md: line 2 still has \[fill: next step\]$/m);
+  assertProblem({ 'areas/core/SCOPE.md': 'Mission: [fill: one sentence]\n', 'areas/physics/SCOPE.md': 'x\n' },
+    /^areas\/core\/SCOPE\.md: line 1 still has \[fill: one sentence\]$/m);
 });

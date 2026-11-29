@@ -9,6 +9,7 @@
 // file in the same directory and is renamed over the target.
 //
 // Usage (every command also takes --dir <work dir>, default ./work):
+//   node work.mjs init [--areas a,b] [--autopilot] [--memory] [--json]
 //   node work.mjs ready [--json]
 //   node work.mjs status [--json]
 //   node work.mjs check [--json]
@@ -22,6 +23,7 @@
 // Exit 0 on success, 1 when check finds problems or a write is refused,
 // 2 on a usage error.
 
+import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -37,9 +39,17 @@ const ARCHITECTURE_SECTION_LIMIT = 80;
 const TASK_ID = /^T-\d{3,}$/;
 const TASK_FILE = /^(T-\d{3,})-([a-z0-9]+(?:-[a-z0-9]+)*)\.md$/;
 const SLUG = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+// What `init` leaves for the interview to fill; `check` reports each one
+// left. Also `[fill]`, other spacing or case, and one that runs past its
+// line, but not an index or attribute in code (`ctx[fill]`), which follows
+// a name.
+const PLACEHOLDER = /(?<![\w\])])\[\s*fill\s*(?::[^\]]*\]?|\]|$)/i;
+const ARCHITECTURE = 'docs/architecture.md';
+const AWAITS_APPROVAL = /awaits the human's approval/;
 
 // The synopsis of each command; its --options are the ones it accepts.
 const USAGE = {
+  init: 'init [--areas a,b] [--autopilot] [--memory] [--json]',
   ready: 'ready [--json]',
   status: 'status [--json]',
   check: 'check [--json]',
@@ -51,8 +61,8 @@ const USAGE = {
   answer: 'answer <B-id> "<answer>" [--defaulted] [--json]',
   show: 'show <T-id|D-id|B-id> [--json]',
 };
-const ARITY = { ready: 0, status: 0, check: 0, new: 2, set: 2, note: 2, decide: 1, block: 1, answer: 2, show: 1 };
-const FLAGS = new Set(['json', 'ruling', 'defaulted']);
+const ARITY = { init: 0, ready: 0, status: 0, check: 0, new: 2, set: 2, note: 2, decide: 1, block: 1, answer: 2, show: 1 };
+const FLAGS = new Set(['json', 'ruling', 'defaulted', 'autopilot', 'memory']);
 
 class UsageError extends Error {}
 // A well-formed request the tree does not allow; exits 1 like a failed check.
@@ -265,16 +275,20 @@ function loadTree(dir) {
     for (const name of listDir(path.join(dir, 'areas'))) areas.add(name);
     for (const area of areas) {
       const scope = `areas/${area}/SCOPE.md`;
-      if (!isFile(path.join(dir, scope))) report(scope, 'missing');
-      else if (lineCount(read(path.join(dir, scope))) > SCOPE_LIMIT) {
-        report(scope, `longer than ${SCOPE_LIMIT} lines`);
-      }
+      if (!isFile(path.join(dir, scope))) { report(scope, 'missing'); continue; }
+      const text = read(path.join(dir, scope));
+      if (lineCount(text) > SCOPE_LIMIT) report(scope, `longer than ${SCOPE_LIMIT} lines`);
+      reportPlaceholders(scope, text, report);
     }
   }
 
   checkProject(dir, report);
-  if (isFile(path.join(dir, 'STATE.md')) && lineCount(read(path.join(dir, 'STATE.md'))) > LIMITS['STATE.md']) {
-    report('STATE.md', `longer than ${LIMITS['STATE.md']} lines`);
+  if (isFile(path.join(dir, 'STATE.md'))) {
+    const text = read(path.join(dir, 'STATE.md'));
+    if (lineCount(text) > LIMITS['STATE.md']) report('STATE.md', `longer than ${LIMITS['STATE.md']} lines`);
+    reportPlaceholders('STATE.md', text, report);
+    // Tasks come after the approval, which the rewritten STATE.md records.
+    if (AWAITS_APPROVAL.test(text) && tasks.length) report('STATE.md', 'PROJECT.md awaits approval, yet tasks exist');
   }
   const blockers = checkEntries(dir, ['BLOCKERS.md'], 'B', report);
   for (const entry of blockers) {
@@ -293,6 +307,13 @@ function loadTree(dir) {
 
 function firstLine(text) {
   return text.split(/\r?\n/)[0];
+}
+
+function reportPlaceholders(file, text, report) {
+  text.split(/\r?\n/).forEach((line, i) => {
+    const m = PLACEHOLDER.exec(line);
+    if (m) report(file, `line ${i + 1} still has ${m[0]}`);
+  });
 }
 
 // Each cycle once, as the path from its first task back to itself.
@@ -319,6 +340,7 @@ function checkProject(dir, report) {
   if (!isFile(file)) { report('PROJECT.md', 'missing'); return; }
   const text = read(file);
   if (lineCount(text) > LIMITS['PROJECT.md']) report('PROJECT.md', `longer than ${LIMITS['PROJECT.md']} lines`);
+  reportPlaceholders('PROJECT.md', text, report);
   let data;
   try {
     data = parseFrontmatter(text);
@@ -329,7 +351,44 @@ function checkProject(dir, report) {
   if ('autopilot' in data && !['true', 'false'].includes(data.autopilot)) {
     report('PROJECT.md', `autopilot is not true or false: ${data.autopilot}`);
   }
+  if (!data.verify) report('PROJECT.md', 'verify is missing or empty');
+  else {
+    const error = shellSyntaxError(data.verify);
+    if (error) report('PROJECT.md', `verify is not a valid shell command: ${error}`);
+  }
+  const lines = text.split(/\r?\n/);
+  // The first line after line `at` with text; blank lines between a key
+  // and its list are layout.
+  const next = (at) => lines.slice(at + 1).find((line) => line.trim()) ?? '';
+  // A key has text on its own line, or a list ("- ", "* ", or "1. ", also
+  // indented) after it.
+  for (const key of ['Goal', 'Done when']) {
+    const at = lines.findIndex((line) => line.startsWith(`${key}:`));
+    const listed = at >= 0 && /^\s*(?:[-*]|\d+\.)\s+\S/.test(next(at));
+    if (at < 0 || !(lines[at].slice(key.length + 1).trim() || listed)) {
+      report('PROJECT.md', `"${key}:" line is missing or empty`);
+    }
+  }
+  const milestones = lines.findIndex((line) => line.trimEnd() === 'Milestones:');
+  if (milestones < 0 || !/^\s*1\.\s+\S/.test(next(milestones))) {
+    report('PROJECT.md', '"Milestones:" line is missing or has no "1. " line after it');
+  }
   if (data.architecture) checkArchitecture(dir, data.architecture, report);
+}
+
+// Parses without running (`-n`): agents run verify through bash, so prose
+// there fails every run. Without bash, sh parses the POSIX subset. BASH_ENV
+// and ENV are dropped so no startup file runs.
+function shellSyntaxError(command) {
+  const { BASH_ENV, ENV, ...env } = process.env;
+  for (const shell of ['bash', 'sh']) {
+    const res = spawnSync(shell, ['-n', '-c', command], { encoding: 'utf8', env });
+    if (res.error?.code === 'ENOENT') continue;
+    if (res.error) throw res.error;
+    if (res.status === 0) return '';
+    return res.stderr.trim().split('\n')[0].replace(/^\S+: -c: /, '') || `${shell} exited ${res.status}`;
+  }
+  return 'neither bash nor sh is on PATH';
 }
 
 // The architecture file is read one section at a time, so each `## `
@@ -337,7 +396,13 @@ function checkProject(dir, report) {
 function checkArchitecture(dir, rel, report) {
   const file = path.resolve(path.dirname(path.resolve(dir)), rel);
   if (!isFile(file)) { report('PROJECT.md', `architecture ${rel} does not exist`); return; }
-  const lines = read(file).split(/\r?\n/);
+  const text = read(file);
+  reportPlaceholders(rel, text, report);
+  const lines = text.split(/\r?\n/);
+  // Each area's SCOPE.md points to `<architecture>#<area>`.
+  for (const area of listDir(path.join(dir, 'areas')).filter((a) => isDir(path.join(dir, 'areas', a)))) {
+    if (!lines.some((line) => line.trimEnd() === `## ${area}`)) report(rel, `no "## ${area}" section for area ${area}`);
+  }
   const starts = lines.flatMap((line, i) => (isHeading(line) ? [i] : []));
   starts.forEach((start, n) => {
     let last = (starts[n + 1] ?? lines.length) - 1;
@@ -409,6 +474,89 @@ function cmdCheck(tree, opts) {
   else if (problems.length) for (const p of problems) console.log(`${p.file}: ${p.problem}`);
   else console.log(`ok: ${tasks.length} tasks`);
   return problems.length ? 1 : 0;
+}
+
+// The files of a new project; each `[fill: ...]` is a prompt the interview
+// answers. With areas, also the architecture document outside work/.
+function skeleton(areas, opts) {
+  const keys = [`autopilot: ${opts.autopilot ? 'true' : 'false'}`];
+  if (opts.memory) keys.push('memory: true');
+  if (areas.length) keys.push(`architecture: ${ARCHITECTURE}`);
+  const files = {
+    'PROJECT.md': [
+      '---', ...keys,
+      'verify: [fill: one command that proves the whole project works]',
+      '# review-model: <provider/model> adds a second milestone review',
+      '---', '',
+      '# [fill: project name]', '',
+      'Goal: [fill: what exists when done, for whom; ≤5 lines]',
+      'Done when: [fill: observable checks]',
+      'Scope: [fill: ceilings: what is out, sizes, platform]',
+      'Direction: [fill: feel, must-haves, no-gos, references; or none]',
+      'Milestones:',
+      '1. M1 [fill: name]: [fill: exit criterion a reviewer can check]',
+      ...(areas.length ? ['Areas:', ...areas.map((a) => `- ${a} -> work/areas/${a}/SCOPE.md, area orchestrator`)] : []),
+      'Stop and ask the human only when: [fill: the project\'s own stop conditions]', '',
+    ],
+    'STATE.md': [
+      'Milestone: none; PROJECT.md awaits the human\'s approval',
+      'Last verified: none',
+      'Next: 1. fill PROJECT.md from the interview 2. the human approves it 3. M1 tasks', '',
+    ],
+    'DECISIONS.md': ['# Decisions', ''],
+    'BLOCKERS.md': ['# Blockers', ''],
+  };
+  for (const area of areas) {
+    files[`areas/${area}/SCOPE.md`] = [
+      `# Area: ${area}`,
+      'Mission: [fill: one sentence]',
+      'Owns: [fill: paths; interfaces]',
+      `Architecture: ${ARCHITECTURE}#${area}`,
+      'Decides: [fill: what this area settles alone]',
+      'Escalates: interface changes, new dependencies',
+      `Out of scope: ${areas.filter((a) => a !== area).join(', ')}`,
+      'Done when: [fill: checks a reviewer can run]', '',
+    ];
+    files[`areas/${area}/STATE.md`] = ['Milestone: none', 'Last verified: none', 'Next: 1. wait for the first brief', ''];
+  }
+  const architecture = areas.length ? [
+    '# Architecture', '', '## Overview', '[fill: parts and main flow; ≤20 lines]', '',
+    ...areas.flatMap((a) => [`## ${a}`, 'Role: [fill: one line]', 'Owns: [fill: paths, interfaces]',
+      'Uses: [fill: areas, libraries]', 'Used by: [fill: areas]', '']),
+    '## Interactions', '[fill: who calls whom, events, order]', '',
+    '## Tooling', '[fill: what exists, what gets built; commands]', '',
+    '## Conventions', '[fill: rules every area follows]', '',
+  ] : undefined;
+  return { files, architecture };
+}
+
+function cmdInit(dir, opts) {
+  const areas = opts.areas === undefined ? []
+    : oneLine(opts.areas, '--areas').split(',').map((a) => a.trim()).filter(Boolean);
+  for (const area of areas) if (!SLUG.test(area)) throw new UsageError(`area is not lowercase-hyphenated: ${area}`);
+  if (opts.areas !== undefined && (areas.length < 2 || new Set(areas).size !== areas.length)) {
+    throw new UsageError('--areas needs two or more different areas; a project with one has none');
+  }
+  // An empty directory holds nothing to keep, as after a `mkdir work`.
+  if (fs.existsSync(dir) && !(isDir(dir) && fs.readdirSync(dir).length === 0)) {
+    throw new Refusal(`${dir} exists and is not empty; init starts a new project only`);
+  }
+  const { files, architecture } = skeleton(areas, opts);
+  const written = [];
+  for (const [rel, lines] of Object.entries(files)) {
+    fs.mkdirSync(path.dirname(path.join(dir, rel)), { recursive: true });
+    fs.writeFileSync(path.join(dir, rel), lines.join('\n'), { flag: 'wx' });
+    written.push(path.join(dir, rel));
+  }
+  // An architecture document the project already has stays as it is.
+  const file = path.resolve(path.dirname(path.resolve(dir)), ARCHITECTURE);
+  if (architecture && !fs.existsSync(file)) {
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, architecture.join('\n'), { flag: 'wx' });
+    written.push(path.join(path.dirname(dir), ARCHITECTURE));
+  }
+  if (opts.json) return print({ files: written });
+  for (const shown of written) console.log(shown);
 }
 
 // Task ids come from file names, which `check` keeps equal to the frontmatter.
@@ -680,6 +828,7 @@ function main(argv) {
   }
   if (opts._.length - 1 !== ARITY[command]) throw new UsageError(`usage: work.mjs ${USAGE[command]}`);
   const dir = opts.dir ?? 'work';
+  if (command === 'init') return cmdInit(dir, opts);
   if (!isDir(dir)) throw new UsageError(`${dir} is not a directory`);
   if (command === 'ready') return cmdReady(loadTree(dir), opts);
   if (command === 'status') return cmdStatus(loadTree(dir), opts);

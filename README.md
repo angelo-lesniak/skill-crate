@@ -40,8 +40,8 @@ cp -r skill-crate/skills/documentation-guidelines ~/.claude/skills/
 - **[orchestrating](skills/orchestrating/SKILL.md)**: run a project that
   outgrows one context by delegating tasks to subagents, with the
   project's state in plain files under `work/`. `references/` holds the
-  file formats, one contract per role, the mapping onto pi and Claude
-  Code subagents, and two ways to settle open questions (creative
+  interview that starts a project, the file formats, one contract per
+  role, the mapping onto pi and Claude Code subagents, and two ways to settle open questions (creative
   direction, which uses game-design and ux-design when installed, and
   technical choices); `scripts/work.mjs` (Node.js 18 or
   newer) reads and writes the files. Its tests run with

@@ -1,6 +1,6 @@
 ---
 name: orchestrating
-description: Run a project that needs more work than one context holds by delegating tasks to subagents and keeping every piece of project state in files under work/. Covers starting or resuming a project, task files, briefs, reviews, decisions, blockers for the human, area orchestrators, and surviving compaction. Use when acting as an orchestrator, when a goal needs several sessions or agents, or when work/ exists in the project.
+description: Run a project that needs more work than one context holds by delegating tasks to subagents and keeping every piece of project state in files under work/. Covers starting a project with an interview of the human, resuming one, task files, briefs, reviews, decisions, blockers for the human, area orchestrators, and surviving compaction. Use when acting as an orchestrator, when a goal needs several sessions or agents, or when work/ exists in the project.
 license: MIT
 metadata:
   source: skill-crate
@@ -16,31 +16,33 @@ References: [work tree](references/work-tree.md) (files, formats,
 status moves), [roles/](references/roles/) (one contract per role),
 [harnesses](references/harnesses.md) (read before the first dispatch).
 Write statuses, notes, decisions, and blockers with
-`node <this skill>/scripts/work.mjs`, never by hand.
+`node <this skill>/scripts/work.mjs`, never by hand; `<this skill>` is
+this file's directory (pi's `<location>`, Claude Code's base directory).
 
 ## Start
 
 New project:
 
-1. `mkdir work`; write `work/PROJECT.md` (goal, done-when, verify
-   command, milestones with exit criteria, stop conditions).
-2. More than one area: write the architecture document. A vague goal:
-   settle it first, experience and taste (a game's mechanics and story,
-   UX, visual style) via [creative direction](references/creative.md),
+1. Follow [project start](references/project-start.md): interview,
+   `work.mjs init`, the human's approval of `PROJECT.md`.
+2. A direction left open: settle it first, taste (mechanics, story,
+   UX, visuals) via [creative direction](references/creative.md),
    technical or product choices via
    [open decisions](references/open-decisions.md).
-3. `work.mjs new` for the first milestone's tasks only; each lists
-   acceptance criteria a reviewer can check. For a game or an interface,
-   vague goal or not, each task's Pointers name the domain skill that
-   [creative direction](references/creative.md) lists.
-4. Write `work/STATE.md`; commit, so reviewers have a base to diff.
+3. `work.mjs new` for the first milestone's tasks only (area `core`
+   without areas); each lists acceptance criteria a reviewer can check.
+   For a game or an interface, each task's Pointers name the domain
+   skill that [creative direction](references/creative.md) lists.
+4. Rewrite `work/STATE.md`; commit, so reviewers have a base to diff.
 
 With `memory: true` in `PROJECT.md`, read [memory](references/memory.md).
 
 Resume, at every start after the first (new session, compaction, crash):
 
-1. Read `work/STATE.md`; run `work.mjs status`, `git log --oneline -10`,
-   `git status`.
+1. Read `work/STATE.md`; if `PROJECT.md` awaits approval, continue
+   [project start](references/project-start.md) at "Write and approve",
+   skipping the steps below. Run `work.mjs status`,
+   `git log --oneline -10`, `git status`.
 2. Run `verify` with its output in a file; read only its summary. A
    failure with no task `doing` is the next task.
 3. Git wins: a `done` task whose change is not committed goes back to
@@ -50,9 +52,11 @@ Resume, at every start after the first (new session, compaction, crash):
 
 ## The loop
 
-1. `work.mjs ready`; `work.mjs set <id> doing`.
-2. Dispatch a worker with a brief. Wait for its return block; never poll
-   it or read its transcript.
+1. `work.mjs ready`. With areas, dispatch the orchestrator of an area
+   with ready tasks (area brief) instead; it runs steps 2-4. Rule on its
+   `ESCALATIONS`, go to step 5.
+2. `work.mjs set <id> doing`; dispatch a worker with a brief. Wait for
+   its return block; never poll it or read its transcript.
 3. On its status:
    - `DONE`: dispatch a reviewer.
    - `DONE_WITH_CONCERNS`: read the concerns; rule (`decide --ruling`)

@@ -124,6 +124,11 @@ read at the commits in [Sources](#sources).
   window; Acceptance and Out of scope sections [1].
 - `set doing` before dispatch (claim); `ready` = deps done
   (frontier) [1].
+- Project-start interview from `grilling`: a recommendation with each
+  question, worded so that "yes" accepts it; the agent finds facts, the
+  human makes decisions [1]. Changed: one question per message instead
+  of a numbered round of every open question (maintainer's choice for
+  chat with a local model; not measured).
 - Blocker with recommendation and default; unblocked work
   continues [1][2].
 - Verdict file, first line `pass` or `fail: <reason>` [6].
