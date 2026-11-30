@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="SkillCrate">
+  <style>
+    .ink { fill: #24443f; }
+    .skill { fill: #0c7a70; }
+    @media (prefers-color-scheme: dark) {
+      .ink { fill: #f4f6f7; }
+      .skill { fill: #45c9b9; }
+    }
+  </style>
+  <g class="ink">
+    <path d="M4 12 A8 8 0 0 1 12 4 H52 A8 8 0 0 1 60 12 Z"/>
+    <path d="M4 16 H16 A4 4 0 0 1 12 20 V48 A4 4 0 0 1 16 52 H48 A4 4 0 0 1 52 48 V20 A4 4 0 0 1 48 16 H60 V52 A8 8 0 0 1 52 60 H12 A8 8 0 0 1 4 52 Z"/>
+  </g>
+  <path class="skill" fill-rule="evenodd" d="M20 28 h24 v4 h-24 v-4 Z M20 36 h16 v4 h-16 v-4 Z"/>
+</svg>
